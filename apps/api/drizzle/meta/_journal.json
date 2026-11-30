@@ -78,6 +78,13 @@
       "when": 1796045814837,
       "tag": "0010_slippery_namor",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796056495565,
+      "tag": "0011_powerful_santa_claus",
+      "breakpoints": true
     }
   ]
 }

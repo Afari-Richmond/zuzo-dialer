@@ -16,6 +16,10 @@ export const voiceCalls = pgTable(
     callId: text('call_id').notNull(),
     provider: text('provider').notNull().default('stub'),
     providerCallId: text('provider_call_id'),
+    // LiveHub's dialout() returns this separately from callId — needed to
+    // fetch a transcript/analysis later. Only populated for calls dialed
+    // directly (sendNotificationCall), not ones placed via Campaign Dialer.
+    conversationId: text('conversation_id'),
     direction: voiceCallDirectionEnum('direction').notNull(),
     status: voiceCallStatusEnum('status').notNull().default('ringing'),
     fromNumber: text('from_number'),

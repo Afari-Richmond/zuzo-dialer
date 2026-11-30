@@ -340,6 +340,7 @@ export class OutreachDialService {
       callId,
       provider: liveHub.name,
       providerCallId: dialed.callId,
+      conversationId: dialed.conversationId,
       direction: 'outbound',
       status: 'ringing',
       toNumber: normalized,
