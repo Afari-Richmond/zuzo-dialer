@@ -575,6 +575,11 @@ export const serviceTicketsApi = {
       method: 'POST',
       body: JSON.stringify(dto),
     }),
+  upload: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request<UploadResult>('tenant/service-tickets', '/upload', { method: 'POST', body: form });
+  },
   cancel: (id: string) =>
     request<ServiceTicket>('tenant/service-tickets', `/${id}`, {
       method: 'PUT',
@@ -611,6 +616,11 @@ export const deliveriesApi = {
   list: () => request<{ deliveries: Delivery[] }>('tenant/deliveries', '').then((d) => d.deliveries),
   create: (dto: CreateDeliveryInput) =>
     request<Delivery>('tenant/deliveries', '', { method: 'POST', body: JSON.stringify(dto) }),
+  upload: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request<UploadResult>('tenant/deliveries', '/upload', { method: 'POST', body: form });
+  },
   markNear: (id: string, etaMinutes?: number) =>
     request<Delivery>('tenant/deliveries', `/${id}/near`, {
       method: 'POST',

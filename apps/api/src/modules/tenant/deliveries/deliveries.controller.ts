@@ -5,17 +5,24 @@ import {
   Get,
   Param,
   Post,
+  UploadedFile,
   UseFilters,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import { ApiExceptionFilter } from '../../../common/filters/http-exception.filter';
 import { ResponseInterceptor } from '../../../common/interceptors/response.interceptor';
 import { TenantAuthGuard } from '../../auth/guards/tenant-auth.guard';
 import { CurrentTenantActor } from '../../auth/current-actor.decorator';
 import type { TenantActor } from '../../auth/jwt-types';
+import { badRequest } from '../../../common/errors';
 import { DeliveriesService } from './deliveries.service';
 import { CreateDeliveryDto, MarkNearDto } from './dto/deliveries.dto';
+
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+type MulterFileLike = { buffer: Buffer; originalname: string };
 
 @Controller('tenant/deliveries')
 @UseGuards(TenantAuthGuard)
@@ -33,6 +40,13 @@ export class DeliveriesController {
   @Post()
   create(@CurrentTenantActor() actor: TenantActor, @Body() dto: CreateDeliveryDto) {
     return this.deliveries.create(actor.tenantId, dto);
+  }
+
+  @Post('upload')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: MAX_FILE_BYTES } }))
+  upload(@CurrentTenantActor() actor: TenantActor, @UploadedFile() file?: MulterFileLike) {
+    if (!file) throw badRequest('FILE_REQUIRED', 'Attach an .xlsx or .csv file as "file"');
+    return this.deliveries.uploadBatch(actor.tenantId, file.buffer);
   }
 
   @Post(':id/near')

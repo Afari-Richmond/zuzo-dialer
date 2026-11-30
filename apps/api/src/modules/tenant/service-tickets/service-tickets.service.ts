@@ -1,13 +1,28 @@
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { and, asc, eq } from 'drizzle-orm';
+import * as XLSX from 'xlsx';
 import { DRIZZLE } from '../../../db/database.module';
 import type { Database } from '../../../db/client';
 import { serviceTickets, tenants } from '../../../db/schema';
-import { notFound } from '../../../common/errors';
+import { badRequest, notFound } from '../../../common/errors';
 import { OutreachDialService } from '../outreach/outreach-dial.service';
 import { CreateServiceTicketDto, UpdateServiceTicketDto } from './dto/service-tickets.dto';
 
 const POLL_INTERVAL_MS = 20_000;
+const MAX_UPLOAD_ROWS = 500;
+const BRANCH_HEADERS = ['branch', 'branch name', 'branchname'];
+const QUEUE_HEADERS = ['queue', 'queue name', 'queuename'];
+const TICKET_HEADERS = ['ticket', 'ticket number', 'ticket #', 'ticketnumber'];
+const PHONE_HEADERS = ['phone', 'phone number', 'mobile', 'mobile number', 'number'];
+const NAME_HEADERS = ['name', 'full name', 'customer name', 'fullname'];
+const REASON_HEADERS = ['reason', 'notes', 'note'];
+const SERVICE_TIME_HEADERS = ['estimated service time', 'service time', 'time', 'eta'];
+const LEAD_HEADERS = ['alert lead minutes', 'lead minutes', 'alert lead', 'lead'];
+
+function findKey(row: Record<string, unknown>, candidates: string[]): string | undefined {
+  const keys = Object.keys(row);
+  return candidates.map((cand) => keys.find((k) => k.trim().toLowerCase() === cand)).find((k) => k !== undefined);
+}
 
 /**
  * Ported from the single-tenant insurance repo's ServiceTicketsService —
@@ -52,6 +67,62 @@ export class ServiceTicketsService implements OnModuleInit, OnModuleDestroy {
       })
       .returning();
     return row;
+  }
+
+  async uploadBatch(tenantId: string, buffer: Buffer) {
+    let rows: Record<string, unknown>[];
+    try {
+      const workbook = XLSX.read(buffer, { type: 'buffer' });
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false });
+    } catch {
+      throw badRequest('INVALID_FILE', 'Could not parse the uploaded file as Excel/CSV');
+    }
+    if (rows.length === 0) throw badRequest('EMPTY_FILE', 'No rows found in the uploaded file');
+    if (rows.length > MAX_UPLOAD_ROWS) throw badRequest('TOO_MANY_ROWS', `Max ${MAX_UPLOAD_ROWS} tickets per upload`);
+
+    const branchKey = findKey(rows[0], BRANCH_HEADERS);
+    const ticketKey = findKey(rows[0], TICKET_HEADERS);
+    const phoneKey = findKey(rows[0], PHONE_HEADERS);
+    const timeKey = findKey(rows[0], SERVICE_TIME_HEADERS);
+    if (!branchKey || !ticketKey || !phoneKey || !timeKey) {
+      throw badRequest(
+        'MISSING_COLUMNS',
+        'Needs branch, ticket number, phone, and estimated service time columns',
+      );
+    }
+    const queueKey = findKey(rows[0], QUEUE_HEADERS);
+    const nameKey = findKey(rows[0], NAME_HEADERS);
+    const reasonKey = findKey(rows[0], REASON_HEADERS);
+    const leadKey = findKey(rows[0], LEAD_HEADERS);
+
+    const results = await Promise.all(
+      rows.map(async (row, index) => {
+        const branchName = String(row[branchKey] ?? '').trim();
+        const ticketNumber = String(row[ticketKey] ?? '').trim();
+        const phone = String(row[phoneKey] ?? '').trim();
+        const estimatedServiceTime = new Date(String(row[timeKey] ?? '').trim());
+        if (!branchName || !ticketNumber || !phone || Number.isNaN(estimatedServiceTime.getTime())) {
+          return { row: index + 2, accepted: false, reason: 'missing_or_invalid_fields' };
+        }
+        await this.create(tenantId, {
+          branchName,
+          ticketNumber,
+          phone,
+          queueName: queueKey ? String(row[queueKey] ?? '').trim() || undefined : undefined,
+          fullName: nameKey ? String(row[nameKey] ?? '').trim() || undefined : undefined,
+          reason: reasonKey ? String(row[reasonKey] ?? '').trim() || undefined : undefined,
+          estimatedServiceTime: estimatedServiceTime.toISOString(),
+          alertLeadMinutes: leadKey ? Number(row[leadKey]) || undefined : undefined,
+        });
+        return { row: index + 2, accepted: true };
+      }),
+    );
+    return {
+      accepted: results.filter((r) => r.accepted).length,
+      rejected: results.filter((r) => !r.accepted).length,
+      results,
+    };
   }
 
   list(tenantId: string) {

@@ -1,11 +1,25 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import { and, desc, eq } from 'drizzle-orm';
+import * as XLSX from 'xlsx';
 import { DRIZZLE } from '../../../db/database.module';
 import type { Database } from '../../../db/client';
 import { deliveries, tenants } from '../../../db/schema';
-import { notFound } from '../../../common/errors';
+import { badRequest, notFound } from '../../../common/errors';
 import { OutreachDialService } from '../outreach/outreach-dial.service';
 import { CreateDeliveryDto, MarkNearDto } from './dto/deliveries.dto';
+
+const MAX_UPLOAD_ROWS = 500;
+const ORDER_HEADERS = ['order', 'order ref', 'order reference', 'orderref'];
+const PHONE_HEADERS = ['phone', 'phone number', 'mobile', 'mobile number', 'number'];
+const NAME_HEADERS = ['name', 'full name', 'customer name', 'fullname'];
+const DESTINATION_HEADERS = ['destination', 'destination address', 'address'];
+const COURIER_HEADERS = ['courier', 'courier name', 'rider'];
+const ETA_HEADERS = ['eta', 'eta minutes', 'eta (min)'];
+
+function findKey(row: Record<string, unknown>, candidates: string[]): string | undefined {
+  const keys = Object.keys(row);
+  return candidates.map((cand) => keys.find((k) => k.trim().toLowerCase() === cand)).find((k) => k !== undefined);
+}
 
 /**
  * Ported from the single-tenant insurance repo's DeliveriesService, rewritten
@@ -35,6 +49,53 @@ export class DeliveriesService {
       })
       .returning();
     return row;
+  }
+
+  async uploadBatch(tenantId: string, buffer: Buffer) {
+    let rows: Record<string, unknown>[];
+    try {
+      const workbook = XLSX.read(buffer, { type: 'buffer' });
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false });
+    } catch {
+      throw badRequest('INVALID_FILE', 'Could not parse the uploaded file as Excel/CSV');
+    }
+    if (rows.length === 0) throw badRequest('EMPTY_FILE', 'No rows found in the uploaded file');
+    if (rows.length > MAX_UPLOAD_ROWS) throw badRequest('TOO_MANY_ROWS', `Max ${MAX_UPLOAD_ROWS} deliveries per upload`);
+
+    const orderKey = findKey(rows[0], ORDER_HEADERS);
+    const phoneKey = findKey(rows[0], PHONE_HEADERS);
+    if (!orderKey || !phoneKey) {
+      throw badRequest('MISSING_COLUMNS', 'Needs order reference and phone columns');
+    }
+    const nameKey = findKey(rows[0], NAME_HEADERS);
+    const destinationKey = findKey(rows[0], DESTINATION_HEADERS);
+    const courierKey = findKey(rows[0], COURIER_HEADERS);
+    const etaKey = findKey(rows[0], ETA_HEADERS);
+
+    const results = await Promise.all(
+      rows.map(async (row, index) => {
+        const orderRef = String(row[orderKey] ?? '').trim();
+        const phone = String(row[phoneKey] ?? '').trim();
+        if (!orderRef || !phone) {
+          return { row: index + 2, accepted: false, reason: 'missing_or_invalid_fields' };
+        }
+        await this.create(tenantId, {
+          orderRef,
+          phone,
+          fullName: nameKey ? String(row[nameKey] ?? '').trim() || undefined : undefined,
+          destinationAddress: destinationKey ? String(row[destinationKey] ?? '').trim() || undefined : undefined,
+          courierName: courierKey ? String(row[courierKey] ?? '').trim() || undefined : undefined,
+          etaMinutes: etaKey ? Number(row[etaKey]) || undefined : undefined,
+        });
+        return { row: index + 2, accepted: true };
+      }),
+    );
+    return {
+      accepted: results.filter((r) => r.accepted).length,
+      rejected: results.filter((r) => !r.accepted).length,
+      results,
+    };
   }
 
   list(tenantId: string) {
