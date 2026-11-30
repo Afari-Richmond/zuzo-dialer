@@ -7,14 +7,16 @@ import { VoiceAdapterFactoryService } from '../../voice/voice-adapter-factory.se
 import type { LiveHubAdapter } from '../../voice/adapters/livehub.adapter';
 import { OutreachDialService } from './outreach-dial.service';
 
+// A real call never runs this long; anything past this is treated as a
+// stale LiveHub target match rather than a trustworthy duration.
+const MAX_PLAUSIBLE_CALL_MS = 30 * 60_000;
+
 /**
  * Tenant-scoped port of the old single-tenant repo's OutboundDialerService.
  * Drains queued voiceOutboundAttempts rows and reconciles 'dialing' ones
- * against each tenant's own LiveHub account. Triggered manually via the
- * tenant-facing /outreach/drain endpoint rather than @nestjs/schedule's
- * @Interval — that package's ESM-only build breaks Jest's CJS test loader
- * (confirmed earlier in this project), and nothing here is exercised by a
- * cron today anyway.
+ * against each tenant's own LiveHub account. Also callable manually via the
+ * tenant-facing /outreach/drain endpoint; ReconciliationSchedulerService is
+ * what actually runs it on a timer in production.
  */
 @Injectable()
 export class OutboundDialerService {
@@ -61,6 +63,7 @@ export class OutboundDialerService {
         liveHubCampaignId: voiceOutboundAttempts.liveHubCampaignId,
         providerCallId: voiceCalls.providerCallId,
         vcId: voiceCalls.id,
+        startedAt: voiceCalls.startedAt,
       })
       .from(voiceOutboundAttempts)
       .innerJoin(voiceCalls, and(eq(voiceCalls.callId, voiceOutboundAttempts.callId), eq(voiceCalls.tenantId, tenantId)))
@@ -101,6 +104,19 @@ export class OutboundDialerService {
       if (!target) continue;
       const result = liveHub.reconcileTarget(target);
       if (!result) continue;
+
+      // LiveHub appears to reuse a target's ID across repeat dials of the
+      // same number within a campaign, so an older 'dialing' attempt can
+      // match a *later* call's target data. A multi-call-length gap between
+      // this attempt's own startedAt and the matched endedAt means the match
+      // is almost certainly stale — skip rather than write a bogus duration
+      // (this is what produced a real 362-minute phantom call on prod).
+      if (result.endedAt && result.endedAt.getTime() - row.startedAt.getTime() > MAX_PLAUSIBLE_CALL_MS) {
+        this.logger.warn(
+          `Reconcile for attempt ${row.attemptId} produced an implausible duration — skipping as a likely stale target match`,
+        );
+        continue;
+      }
 
       const attemptStatus =
         result.outcome === 'success' ? ('completed' as const) : result.outcome === 'no_answer' ? ('no_answer' as const) : ('failed' as const);
