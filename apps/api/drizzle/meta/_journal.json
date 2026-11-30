@@ -71,6 +71,13 @@
       "when": 1795431162080,
       "tag": "0009_motionless_doctor_strange",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796045814837,
+      "tag": "0010_slippery_namor",
+      "breakpoints": true
     }
   ]
 }

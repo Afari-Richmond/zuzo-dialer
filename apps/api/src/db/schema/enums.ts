@@ -84,3 +84,15 @@ export const tenantUserTokenPurposeEnum = pgEnum('tenant_user_token_purpose', [
   'invite',
   'password_reset',
 ]);
+
+export const serviceTicketStatusEnum = pgEnum('service_ticket_status', [
+  'waiting',
+  'notified',
+  'cancelled',
+]);
+
+export const deliveryStatusEnum = pgEnum('delivery_status', [
+  'in_transit',
+  'near',
+  'delivered',
+]);

@@ -8,6 +8,8 @@
     { "source": "/campaigns/:path*", "destination": "https://zuzo-dialer.vercel.app/campaigns/:path*" },
     { "source": "/attempts", "destination": "https://zuzo-dialer.vercel.app/attempts" },
     { "source": "/dnc", "destination": "https://zuzo-dialer.vercel.app/dnc" },
+    { "source": "/tickets", "destination": "https://zuzo-dialer.vercel.app/tickets" },
+    { "source": "/deliveries", "destination": "https://zuzo-dialer.vercel.app/deliveries" },
     { "source": "/analytics", "destination": "https://zuzo-dialer.vercel.app/analytics" },
     { "source": "/team", "destination": "https://zuzo-dialer.vercel.app/team" },
     { "source": "/account", "destination": "https://zuzo-dialer.vercel.app/account" },

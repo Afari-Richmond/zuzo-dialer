@@ -371,6 +371,12 @@ const STATUS_BADGE_CLASSES: Record<string, string> = {
   failed: 'bg-red-50 text-destructive',
   dnc: 'bg-red-50 text-destructive',
   outside_window: 'bg-secondary text-muted-foreground',
+  waiting: 'bg-amber-50 text-amber-700',
+  notified: 'bg-green-50 text-green-700',
+  cancelled: 'bg-red-50 text-destructive',
+  in_transit: 'bg-amber-50 text-amber-700',
+  near: 'bg-teal-50 text-teal-700',
+  delivered: 'bg-green-50 text-green-700',
 };
 
 export function StatusBadge({ status }: { status: string }) {

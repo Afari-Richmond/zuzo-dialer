@@ -1,0 +1,143 @@
+import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { and, asc, eq } from 'drizzle-orm';
+import { DRIZZLE } from '../../../db/database.module';
+import type { Database } from '../../../db/client';
+import { serviceTickets, tenants } from '../../../db/schema';
+import { notFound } from '../../../common/errors';
+import { OutreachDialService } from '../outreach/outreach-dial.service';
+import { CreateServiceTicketDto, UpdateServiceTicketDto } from './dto/service-tickets.dto';
+
+const POLL_INTERVAL_MS = 20_000;
+
+/**
+ * Ported from the single-tenant insurance repo's ServiceTicketsService —
+ * same polling design (nothing here needs @nestjs/schedule, same reasoning
+ * as ReconciliationSchedulerService), rewritten tenant-scoped and reusing
+ * OutreachDialService.sendNotificationCall instead of a dedicated
+ * announcement-only LiveHub bot.
+ */
+@Injectable()
+export class ServiceTicketsService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(ServiceTicketsService.name);
+  private timer?: ReturnType<typeof setInterval>;
+  private polling = false;
+
+  constructor(
+    @Inject(DRIZZLE) private readonly db: Database,
+    private readonly dial: OutreachDialService,
+  ) {}
+
+  onModuleInit() {
+    this.timer = setInterval(() => void this.checkTickets(), POLL_INTERVAL_MS);
+  }
+
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  async create(tenantId: string, dto: CreateServiceTicketDto) {
+    const [row] = await this.db
+      .insert(serviceTickets)
+      .values({
+        tenantId,
+        branchName: dto.branchName,
+        queueName: dto.queueName || 'General',
+        ticketNumber: dto.ticketNumber,
+        phone: dto.phone,
+        fullName: dto.fullName,
+        reason: dto.reason,
+        position: dto.position,
+        estimatedServiceTime: new Date(dto.estimatedServiceTime),
+        alertLeadMinutes: dto.alertLeadMinutes ?? 10,
+      })
+      .returning();
+    return row;
+  }
+
+  list(tenantId: string) {
+    return this.db
+      .select()
+      .from(serviceTickets)
+      .where(eq(serviceTickets.tenantId, tenantId))
+      .orderBy(asc(serviceTickets.estimatedServiceTime));
+  }
+
+  async update(tenantId: string, id: string, dto: UpdateServiceTicketDto) {
+    await this.getOrThrow(tenantId, id);
+    const [row] = await this.db
+      .update(serviceTickets)
+      .set({
+        ...(dto.position !== undefined ? { position: dto.position } : {}),
+        ...(dto.estimatedServiceTime !== undefined
+          ? { estimatedServiceTime: new Date(dto.estimatedServiceTime) }
+          : {}),
+        ...(dto.alertLeadMinutes !== undefined ? { alertLeadMinutes: dto.alertLeadMinutes } : {}),
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
+      })
+      .where(eq(serviceTickets.id, id))
+      .returning();
+    return row;
+  }
+
+  async delete(tenantId: string, id: string) {
+    await this.getOrThrow(tenantId, id);
+    await this.db.delete(serviceTickets).where(eq(serviceTickets.id, id));
+    return { deleted: true };
+  }
+
+  private async getOrThrow(tenantId: string, id: string) {
+    const [row] = await this.db
+      .select()
+      .from(serviceTickets)
+      .where(and(eq(serviceTickets.id, id), eq(serviceTickets.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw notFound('TICKET_NOT_FOUND', `No service ticket ${id}`);
+    return row;
+  }
+
+  private async checkTickets() {
+    if (this.polling) return;
+    this.polling = true;
+    try {
+      const candidates = await this.db
+        .select({ ticket: serviceTickets, tenantName: tenants.name })
+        .from(serviceTickets)
+        .innerJoin(tenants, eq(tenants.id, serviceTickets.tenantId))
+        .where(eq(serviceTickets.status, 'waiting'));
+
+      const now = Date.now();
+      const due = candidates.filter(
+        ({ ticket }) => new Date(ticket.estimatedServiceTime).getTime() - now <= ticket.alertLeadMinutes * 60_000,
+      );
+
+      for (const { ticket, tenantName } of due) {
+        const leadMinutes = Math.max(
+          1,
+          Math.round((new Date(ticket.estimatedServiceTime).getTime() - now) / 60_000),
+        );
+        const message =
+          `Hello, this is ${tenantName} with an update on your queue ticket ${ticket.ticketNumber} ` +
+          `at ${ticket.branchName}. Your turn is coming up in about ${leadMinutes} ` +
+          `minute${leadMinutes === 1 ? '' : 's'}` +
+          (ticket.reason ? `, for ${ticket.reason}` : '') +
+          '. Please head to the counter when your number is called.';
+
+        let callId: string | undefined;
+        try {
+          const result = await this.dial.sendNotificationCall(ticket.tenantId, ticket.phone, message);
+          if (result.dialed) callId = result.callId;
+          else this.logger.warn(`Ticket ${ticket.id} dial skipped: ${result.reason}`);
+        } catch (err) {
+          this.logger.warn(`Ticket ${ticket.id} dial failed: ${(err as Error).message}`);
+        }
+
+        await this.db
+          .update(serviceTickets)
+          .set({ status: 'notified', notifiedAt: new Date(), callId })
+          .where(eq(serviceTickets.id, ticket.id));
+      }
+    } finally {
+      this.polling = false;
+    }
+  }
+}

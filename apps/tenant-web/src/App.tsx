@@ -1,12 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   BarChart3,
+  Clock,
   LayoutDashboard,
   LogOut,
   Megaphone,
   Palette,
   PhoneOff,
   Radio,
+  Truck,
   UploadCloud,
   Users,
 } from 'lucide-react';
@@ -21,6 +23,7 @@ import {
 import { DashboardPage } from './dashboard-page';
 import { AnalyticsPage } from './analytics-page';
 import { TeamPage } from './extra-pages';
+import { DeliveriesPage, ServiceTicketsPage } from './use-case-pages';
 import { AcceptInvitePage, ForgotPasswordPage, ResetPasswordPage } from './auth-pages';
 import { SettingsPage } from './settings-pages';
 import { brandingApi } from './api';
@@ -34,6 +37,8 @@ const NAV = [
   { id: 'campaigns', label: 'Campaigns', icon: Megaphone },
   { id: 'attempts', label: 'Call attempts', icon: Radio },
   { id: 'dnc', label: 'Do-not-call', icon: PhoneOff },
+  { id: 'tickets', label: 'Queue tickets', icon: Clock },
+  { id: 'deliveries', label: 'Deliveries', icon: Truck },
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'team', label: 'Team', icon: Users },
   { id: 'account', label: 'Settings', icon: Palette },
@@ -208,6 +213,10 @@ export function App() {
               <CampaignsPage />
             ) : route.page === 'dnc' ? (
               <DoNotCallPage />
+            ) : route.page === 'tickets' ? (
+              <ServiceTicketsPage />
+            ) : route.page === 'deliveries' ? (
+              <DeliveriesPage />
             ) : route.page === 'analytics' ? (
               <AnalyticsPage />
             ) : route.page === 'team' ? (

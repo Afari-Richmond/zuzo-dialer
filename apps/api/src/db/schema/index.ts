@@ -13,4 +13,6 @@ export * from './tenant-ai-agent-config';
 export * from './tenant-api-keys';
 export * from './voice-calls';
 export * from './idempotency-keys';
+export * from './service-tickets';
+export * from './deliveries';
 export * from './relations';

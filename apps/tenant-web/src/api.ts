@@ -538,6 +538,90 @@ export const notificationsApi = {
     ),
 };
 
+export type ServiceTicket = {
+  id: string;
+  branchName: string;
+  queueName: string;
+  ticketNumber: string;
+  phone: string;
+  fullName: string | null;
+  reason: string | null;
+  position: number | null;
+  estimatedServiceTime: string;
+  alertLeadMinutes: number;
+  status: 'waiting' | 'notified' | 'cancelled';
+  notifiedAt: string | null;
+  callId: string | null;
+  createdAt: string;
+};
+
+export type CreateServiceTicketInput = {
+  branchName: string;
+  queueName?: string;
+  ticketNumber: string;
+  phone: string;
+  fullName?: string;
+  reason?: string;
+  position?: number;
+  estimatedServiceTime: string;
+  alertLeadMinutes?: number;
+};
+
+export const serviceTicketsApi = {
+  list: () =>
+    request<{ tickets: ServiceTicket[] }>('tenant/service-tickets', '').then((d) => d.tickets),
+  create: (dto: CreateServiceTicketInput) =>
+    request<ServiceTicket>('tenant/service-tickets', '', {
+      method: 'POST',
+      body: JSON.stringify(dto),
+    }),
+  cancel: (id: string) =>
+    request<ServiceTicket>('tenant/service-tickets', `/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ status: 'cancelled' }),
+    }),
+  delete: (id: string) =>
+    request<{ deleted: boolean }>('tenant/service-tickets', `/${id}`, { method: 'DELETE' }),
+};
+
+export type Delivery = {
+  id: string;
+  orderRef: string;
+  phone: string;
+  fullName: string | null;
+  destinationAddress: string | null;
+  courierName: string | null;
+  etaMinutes: number | null;
+  status: 'in_transit' | 'near' | 'delivered';
+  notifiedAt: string | null;
+  callId: string | null;
+  createdAt: string;
+};
+
+export type CreateDeliveryInput = {
+  orderRef: string;
+  phone: string;
+  fullName?: string;
+  destinationAddress?: string;
+  courierName?: string;
+  etaMinutes?: number;
+};
+
+export const deliveriesApi = {
+  list: () => request<{ deliveries: Delivery[] }>('tenant/deliveries', '').then((d) => d.deliveries),
+  create: (dto: CreateDeliveryInput) =>
+    request<Delivery>('tenant/deliveries', '', { method: 'POST', body: JSON.stringify(dto) }),
+  markNear: (id: string, etaMinutes?: number) =>
+    request<Delivery>('tenant/deliveries', `/${id}/near`, {
+      method: 'POST',
+      body: JSON.stringify(etaMinutes !== undefined ? { etaMinutes } : {}),
+    }),
+  markDelivered: (id: string) =>
+    request<Delivery>('tenant/deliveries', `/${id}/delivered`, { method: 'POST' }),
+  delete: (id: string) =>
+    request<{ deleted: boolean }>('tenant/deliveries', `/${id}`, { method: 'DELETE' }),
+};
+
 export const credentialsApi = {
   list: () => request<{ credentials: TelephonyCredential[] }>('tenant/telephony-credentials', ''),
   upsert: (dto: { provider: string; label: string; credentials: Record<string, string> }) =>

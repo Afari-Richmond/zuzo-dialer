@@ -17,6 +17,8 @@ import { AiAgentModule } from './modules/tenant/ai-agent/ai-agent.module';
 import { TenantBillingModule } from './modules/tenant/billing/billing.module';
 import { TenantApiKeysModule } from './modules/tenant/api-keys/tenant-api-keys.module';
 import { NotificationsModule } from './modules/tenant/notifications/notifications.module';
+import { ServiceTicketsModule } from './modules/tenant/service-tickets/service-tickets.module';
+import { DeliveriesModule } from './modules/tenant/deliveries/deliveries.module';
 
 @Module({
   imports: [
@@ -38,6 +40,8 @@ import { NotificationsModule } from './modules/tenant/notifications/notification
     TenantBillingModule,
     TenantApiKeysModule,
     NotificationsModule,
+    ServiceTicketsModule,
+    DeliveriesModule,
   ],
 })
 export class AppModule {}
