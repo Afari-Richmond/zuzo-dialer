@@ -71,10 +71,16 @@ export class ServiceTicketsService implements OnModuleInit, OnModuleDestroy {
 
   async uploadBatch(tenantId: string, buffer: Buffer) {
     let rows: Record<string, unknown>[];
+    let rowsRawDates: Record<string, unknown>[];
     try {
-      const workbook = XLSX.read(buffer, { type: 'buffer' });
+      // raw:false forces display text for phone numbers (otherwise a leading
+      // 0 is silently lost), but that same formatting collapses a date+time
+      // cell down to a date-only string — so dates are read from a second,
+      // raw:true + cellDates:true pass instead, which keeps the full Date.
+      const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true });
       const sheet = workbook.Sheets[workbook.SheetNames[0]];
       rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false });
+      rowsRawDates = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: true });
     } catch {
       throw badRequest('INVALID_FILE', 'Could not parse the uploaded file as Excel/CSV');
     }
@@ -101,7 +107,8 @@ export class ServiceTicketsService implements OnModuleInit, OnModuleDestroy {
         const branchName = String(row[branchKey] ?? '').trim();
         const ticketNumber = String(row[ticketKey] ?? '').trim();
         const phone = String(row[phoneKey] ?? '').trim();
-        const estimatedServiceTime = new Date(String(row[timeKey] ?? '').trim());
+        const rawTime = rowsRawDates[index]?.[timeKey];
+        const estimatedServiceTime = rawTime instanceof Date ? rawTime : new Date(String(rawTime ?? '').trim());
         if (!branchName || !ticketNumber || !phone || Number.isNaN(estimatedServiceTime.getTime())) {
           return { row: index + 2, accepted: false, reason: 'missing_or_invalid_fields' };
         }
