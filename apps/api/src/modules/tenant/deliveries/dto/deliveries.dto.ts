@@ -1,4 +1,4 @@
-import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsDateString, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 export class CreateDeliveryDto {
   @IsString()
@@ -30,6 +30,19 @@ export class CreateDeliveryDto {
   @Min(1)
   @Max(240)
   etaMinutes?: number;
+
+  /** When set, the "rider is near" call fires automatically once this time
+   * falls within alertLeadMinutes — same scheduled shape as service tickets
+   * — instead of requiring the manual "Rider is near" button. */
+  @IsOptional()
+  @IsDateString()
+  estimatedArrivalTime?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(120)
+  alertLeadMinutes?: number;
 }
 
 export class MarkNearDto {

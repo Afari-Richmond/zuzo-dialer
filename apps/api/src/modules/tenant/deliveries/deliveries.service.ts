@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { and, desc, eq } from 'drizzle-orm';
 import * as XLSX from 'xlsx';
 import { DRIZZLE } from '../../../db/database.module';
@@ -7,6 +7,8 @@ import { deliveries } from '../../../db/schema';
 import { badRequest, notFound } from '../../../common/errors';
 import { OutreachDialService } from '../outreach/outreach-dial.service';
 import { CreateDeliveryDto, MarkNearDto, PreviewDeliveryMessageDto } from './dto/deliveries.dto';
+
+const POLL_INTERVAL_MS = 20_000;
 
 /** Single source of truth for what a delivery proximity call says — used by
  * both the real markNear action and the "test this message" preview tool.
@@ -35,6 +37,8 @@ const NAME_HEADERS = ['name', 'full name', 'customer name', 'fullname'];
 const DESTINATION_HEADERS = ['destination', 'destination address', 'address'];
 const COURIER_HEADERS = ['courier', 'courier name', 'rider'];
 const ETA_HEADERS = ['eta', 'eta minutes', 'eta (min)'];
+const ARRIVAL_TIME_HEADERS = ['estimated arrival time', 'arrival time', 'arrival', 'eta time'];
+const LEAD_HEADERS = ['alert lead minutes', 'lead minutes', 'alert lead', 'lead'];
 
 function findKey(row: Record<string, unknown>, candidates: string[]): string | undefined {
   const keys = Object.keys(row);
@@ -47,13 +51,23 @@ function findKey(row: Record<string, unknown>, candidates: string[]): string | u
  * of a dedicated announcement-only LiveHub bot.
  */
 @Injectable()
-export class DeliveriesService {
+export class DeliveriesService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DeliveriesService.name);
+  private timer?: ReturnType<typeof setInterval>;
+  private polling = false;
 
   constructor(
     @Inject(DRIZZLE) private readonly db: Database,
     private readonly dial: OutreachDialService,
   ) {}
+
+  onModuleInit() {
+    this.timer = setInterval(() => void this.checkDeliveries(), POLL_INTERVAL_MS);
+  }
+
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+  }
 
   async create(tenantId: string, dto: CreateDeliveryDto) {
     const [row] = await this.db
@@ -66,6 +80,8 @@ export class DeliveriesService {
         destinationAddress: dto.destinationAddress,
         courierName: dto.courierName,
         etaMinutes: dto.etaMinutes,
+        estimatedArrivalTime: dto.estimatedArrivalTime ? new Date(dto.estimatedArrivalTime) : undefined,
+        alertLeadMinutes: dto.alertLeadMinutes ?? 10,
       })
       .returning();
     return row;
@@ -73,10 +89,15 @@ export class DeliveriesService {
 
   async uploadBatch(tenantId: string, buffer: Buffer) {
     let rows: Record<string, unknown>[];
+    let rowsRawDates: Record<string, unknown>[];
     try {
-      const workbook = XLSX.read(buffer, { type: 'buffer' });
+      // raw:false preserves phone leading zeros, but collapses a date+time
+      // cell to a date-only string — so arrival time is read from a second,
+      // raw:true + cellDates:true pass, same fix as ServiceTicketsService.
+      const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true });
       const sheet = workbook.Sheets[workbook.SheetNames[0]];
       rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false });
+      rowsRawDates = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: true });
     } catch {
       throw badRequest('INVALID_FILE', 'Could not parse the uploaded file as Excel/CSV');
     }
@@ -92,6 +113,8 @@ export class DeliveriesService {
     const destinationKey = findKey(rows[0], DESTINATION_HEADERS);
     const courierKey = findKey(rows[0], COURIER_HEADERS);
     const etaKey = findKey(rows[0], ETA_HEADERS);
+    const arrivalKey = findKey(rows[0], ARRIVAL_TIME_HEADERS);
+    const leadKey = findKey(rows[0], LEAD_HEADERS);
 
     const results = await Promise.all(
       rows.map(async (row, index) => {
@@ -100,6 +123,12 @@ export class DeliveriesService {
         if (!orderRef || !phone) {
           return { row: index + 2, accepted: false, reason: 'missing_or_invalid_fields' };
         }
+        let estimatedArrivalTime: string | undefined;
+        if (arrivalKey) {
+          const rawTime = rowsRawDates[index]?.[arrivalKey];
+          const parsed = rawTime instanceof Date ? rawTime : new Date(String(rawTime ?? '').trim());
+          if (!Number.isNaN(parsed.getTime())) estimatedArrivalTime = parsed.toISOString();
+        }
         await this.create(tenantId, {
           orderRef,
           phone,
@@ -107,6 +136,8 @@ export class DeliveriesService {
           destinationAddress: destinationKey ? String(row[destinationKey] ?? '').trim() || undefined : undefined,
           courierName: courierKey ? String(row[courierKey] ?? '').trim() || undefined : undefined,
           etaMinutes: etaKey ? Number(row[etaKey]) || undefined : undefined,
+          estimatedArrivalTime,
+          alertLeadMinutes: leadKey ? Number(row[leadKey]) || undefined : undefined,
         });
         return { row: index + 2, accepted: true };
       }),
@@ -135,9 +166,62 @@ export class DeliveriesService {
     });
   }
 
+  /** Mirrors ServiceTicketsService.checkTickets(): polls for deliveries with
+   * an estimatedArrivalTime and fires the proximity call automatically once
+   * that time falls within alertLeadMinutes, so a tenant can schedule a
+   * delivery's expected arrival ahead of time instead of only triggering the
+   * call manually via markNear once the rider already reports being close. */
+  private async checkDeliveries() {
+    if (this.polling) return;
+    this.polling = true;
+    try {
+      const candidates = await this.db
+        .select()
+        .from(deliveries)
+        .where(eq(deliveries.status, 'in_transit'));
+
+      const now = Date.now();
+      const due = candidates.filter(
+        (d) =>
+          d.estimatedArrivalTime &&
+          new Date(d.estimatedArrivalTime).getTime() - now <= d.alertLeadMinutes * 60_000,
+      );
+
+      for (const delivery of due) {
+        const etaMinutes = Math.max(
+          1,
+          Math.round((new Date(delivery.estimatedArrivalTime!).getTime() - now) / 60_000),
+        );
+        const message = buildDeliveryMessage({
+          fullName: delivery.fullName,
+          orderRef: delivery.orderRef,
+          courierName: delivery.courierName,
+          etaMinutes,
+        });
+
+        let callId: string | undefined;
+        try {
+          const result = await this.dial.sendNotificationCall(delivery.tenantId, delivery.phone, message);
+          if (result.dialed) callId = result.callId;
+          else this.logger.warn(`Delivery ${delivery.id} dial skipped: ${result.reason}`);
+        } catch (err) {
+          this.logger.warn(`Delivery ${delivery.id} dial failed: ${(err as Error).message}`);
+        }
+
+        await this.db
+          .update(deliveries)
+          .set({ status: 'near', etaMinutes, notifiedAt: new Date(), callId })
+          .where(eq(deliveries.id, delivery.id));
+      }
+    } finally {
+      this.polling = false;
+    }
+  }
+
   /** Fired by the rider's "I'm close" action (or a dispatch-system webhook via
    * the tenant's own API key against /tenant/notifications/call) — the
-   * proximity alert, placed as an instant call right away. */
+   * proximity alert, placed as an instant call right away, overriding any
+   * still-pending scheduled estimatedArrivalTime. */
   async markNear(tenantId: string, id: string, dto: MarkNearDto) {
     const delivery = await this.getOrThrow(tenantId, id);
     const etaMinutes = dto.etaMinutes ?? delivery.etaMinutes ?? 5;

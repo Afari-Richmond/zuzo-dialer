@@ -457,6 +457,8 @@ export function DeliveriesPage() {
   const [destinationAddress, setDestinationAddress] = useState('');
   const [courierName, setCourierName] = useState('');
   const [etaMinutes, setEtaMinutes] = useState('15');
+  const [estimatedArrivalTime, setEstimatedArrivalTime] = useState('');
+  const [alertLeadMinutes, setAlertLeadMinutes] = useState('10');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -471,6 +473,8 @@ export function DeliveriesPage() {
       destinationAddress: destinationAddress.trim() || undefined,
       courierName: courierName.trim() || undefined,
       etaMinutes: Number(etaMinutes) || undefined,
+      estimatedArrivalTime: estimatedArrivalTime ? new Date(estimatedArrivalTime).toISOString() : undefined,
+      alertLeadMinutes: Number(alertLeadMinutes) || undefined,
     };
     deliveriesApi
       .create(dto)
@@ -480,6 +484,7 @@ export function DeliveriesPage() {
         setFullName('');
         setDestinationAddress('');
         setCourierName('');
+        setEstimatedArrivalTime('');
         reload();
       })
       .catch((err: Error) => setFormError(err.message))
@@ -489,7 +494,8 @@ export function DeliveriesPage() {
   return (
     <div className="max-w-4xl">
       <p className="mb-4 text-sm text-muted-foreground">
-        Track a delivery, then trigger an instant "rider is near" call the moment it's close.
+        Track a delivery — set an estimated arrival time and the customer gets called
+        automatically once it's a few minutes away, or trigger "Rider is near" manually at any time.
       </p>
       <DeliveryMessageTester />
       <div className="mb-4 flex gap-1 rounded-full bg-secondary p-1">
@@ -539,6 +545,26 @@ export function DeliveriesPage() {
               <Input value={courierName} onChange={(e) => setCourierName(e.target.value)} />
             </Field>
           </div>
+          <div className="min-w-56 flex-1">
+            <Field label="Estimated arrival time (optional)">
+              <Input
+                type="datetime-local"
+                value={estimatedArrivalTime}
+                onChange={(e) => setEstimatedArrivalTime(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="w-36">
+            <Field label="Alert lead (min)">
+              <Input
+                type="number"
+                min={1}
+                max={120}
+                value={alertLeadMinutes}
+                onChange={(e) => setAlertLeadMinutes(e.target.value)}
+              />
+            </Field>
+          </div>
           <div className="w-32">
             <Field label="ETA (min)">
               <Input
@@ -553,6 +579,10 @@ export function DeliveriesPage() {
           <Btn type="submit" disabled={submitting}>
             {submitting ? 'Adding…' : 'Track delivery'}
           </Btn>
+          <p className="w-full text-xs text-muted-foreground">
+            Set an arrival time to have the call go out automatically — otherwise ETA (min) is only
+            used when you trigger "Rider is near" yourself.
+          </p>
           <div className="w-full">
             <ErrorBanner error={formError} />
           </div>
@@ -560,18 +590,21 @@ export function DeliveriesPage() {
       ) : (
         <UploadPanel
           columns="order reference and phone columns"
-          hint="Optional columns: name, destination, courier, eta."
+          hint="Optional columns: name, destination, courier, eta, estimated arrival time, alert lead minutes."
           onUpload={(file) => deliveriesApi.upload(file)}
           onDone={reload}
         />
       )}
       <ErrorBanner error={error} />
-      <Table headers={['Order', 'Customer', 'Courier', 'ETA', 'Status', '']}>
+      <Table headers={['Order', 'Customer', 'Courier', 'Arrival time', 'ETA', 'Status', '']}>
         {(deliveries ?? []).map((d) => (
           <tr key={d.id} className="border-t border-border">
             <td className="px-5 py-3 font-medium text-foreground">{d.orderRef}</td>
             <td className="px-5 py-3 text-muted-foreground">{d.fullName || d.phone}</td>
             <td className="px-5 py-3 text-muted-foreground">{d.courierName || '—'}</td>
+            <td className="px-5 py-3 text-muted-foreground">
+              {d.estimatedArrivalTime ? new Date(d.estimatedArrivalTime).toLocaleString() : '—'}
+            </td>
             <td className="px-5 py-3 text-muted-foreground">
               {d.etaMinutes ? `${d.etaMinutes}m` : '—'}
             </td>
@@ -594,7 +627,7 @@ export function DeliveriesPage() {
         ))}
         {deliveries && deliveries.length === 0 && (
           <tr>
-            <td colSpan={6} className="px-5 py-8 text-center text-sm text-muted-foreground">
+            <td colSpan={7} className="px-5 py-8 text-center text-sm text-muted-foreground">
               No deliveries tracked yet.
             </td>
           </tr>

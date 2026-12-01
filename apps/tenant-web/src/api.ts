@@ -610,6 +610,8 @@ export type Delivery = {
   destinationAddress: string | null;
   courierName: string | null;
   etaMinutes: number | null;
+  estimatedArrivalTime: string | null;
+  alertLeadMinutes: number;
   status: 'in_transit' | 'near' | 'delivered';
   notifiedAt: string | null;
   callId: string | null;
@@ -623,6 +625,8 @@ export type CreateDeliveryInput = {
   destinationAddress?: string;
   courierName?: string;
   etaMinutes?: number;
+  estimatedArrivalTime?: string;
+  alertLeadMinutes?: number;
 };
 
 export const deliveriesApi = {
