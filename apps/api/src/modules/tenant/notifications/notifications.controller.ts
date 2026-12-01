@@ -1,4 +1,4 @@
-import { Body, Controller, Post, UseFilters, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, UseFilters, UseGuards, UseInterceptors } from '@nestjs/common';
 import { TenantAuthGuard } from '../../auth/guards/tenant-auth.guard';
 import { TenantApiKeyGuard } from '../../auth/guards/tenant-api-key.guard';
 import { CurrentTenantActor } from '../../auth/current-actor.decorator';
@@ -30,5 +30,15 @@ export class NotificationsController {
   @UseGuards(TenantAuthGuard)
   sendTestCall(@CurrentTenantActor() actor: TenantActor, @Body() dto: SendNotificationDto) {
     return this.dial.sendNotificationCall(actor.tenantId, dto.phone, dto.message);
+  }
+
+  /** The live transcript for a notification call already placed — looked up
+   * by our own callId (the id stored on the ticket/delivery row once
+   * notified), not LiveHub's conversationId, so the dashboard can show it
+   * alongside each ticket/delivery without exposing that provider detail. */
+  @Get('calls/:callId/transcript')
+  @UseGuards(TenantAuthGuard)
+  getCallTranscript(@CurrentTenantActor() actor: TenantActor, @Param('callId') callId: string) {
+    return this.dial.getConversationTranscriptByCallId(actor.tenantId, callId);
   }
 }

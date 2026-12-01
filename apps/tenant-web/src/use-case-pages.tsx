@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
+  type ConversationTranscript,
   type CreateDeliveryInput,
   type CreateServiceTicketInput,
   deliveriesApi,
@@ -94,6 +96,65 @@ function MessagePreview({ message, error }: { message: string; error: string | n
         <p className="text-sm text-foreground">{message || '—'}</p>
       )}
     </div>
+  );
+}
+
+/** Lazily loads and shows the live transcript of a notification call already
+ * placed — same data CallTranscriptSection shows for outreach campaign
+ * calls, reached here by our own callId instead of LiveHub's
+ * conversationId, so it can sit directly under a ticket/delivery row. */
+function NotificationCallTranscript({ callId }: { callId: string }) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [transcript, setTranscript] = useState<ConversationTranscript | null>(null);
+
+  function toggle() {
+    const next = !open;
+    setOpen(next);
+    if (next && !transcript && !loading) {
+      setLoading(true);
+      setError(null);
+      notificationsApi
+        .callTranscript(callId)
+        .then(setTranscript)
+        .catch((err: Error) => setError(err.message))
+        .finally(() => setLoading(false));
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={toggle}
+        className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-primary hover:underline"
+      >
+        Transcript
+        <ChevronDown className={`size-3 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <div className="mt-2 rounded-xl border border-border bg-secondary/30 p-4">
+          {loading && <p className="text-sm text-muted-foreground">Loading…</p>}
+          <ErrorBanner error={error} />
+          {transcript &&
+            (transcript.history.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No transcript entries for this call.</p>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {transcript.history
+                  .filter((h) => h.message && h.fromName !== 'start' && h.type === 'message')
+                  .map((h, i) => (
+                    <div key={i} className="text-sm">
+                      <span className="font-medium text-foreground">{h.fromName || 'System'}</span>
+                      <p className="whitespace-pre-wrap text-muted-foreground">{h.message}</p>
+                    </div>
+                  ))}
+              </div>
+            ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -413,28 +474,37 @@ export function ServiceTicketsPage() {
       <ErrorBanner error={error} />
       <Table headers={['Ticket', 'Branch / queue', 'Counter', 'Customer', 'Service time', 'Lead', 'Status', '']}>
         {(tickets ?? []).map((t) => (
-          <tr key={t.id} className="border-t border-border">
-            <td className="px-5 py-3 font-medium text-foreground">{t.ticketNumber}</td>
-            <td className="px-5 py-3 text-muted-foreground">
-              {t.branchName} · {t.queueName}
-            </td>
-            <td className="px-5 py-3 text-muted-foreground">{t.counterLabel || '—'}</td>
-            <td className="px-5 py-3 text-muted-foreground">{t.fullName || t.phone}</td>
-            <td className="px-5 py-3 text-muted-foreground">
-              {new Date(t.estimatedServiceTime).toLocaleString()}
-            </td>
-            <td className="px-5 py-3 text-muted-foreground">{t.alertLeadMinutes}m</td>
-            <td className="px-5 py-3">
-              <StatusBadge status={t.status} />
-            </td>
-            <td className="px-5 py-3 text-right">
-              {t.status === 'waiting' && (
-                <Btn kind="ghost" onClick={() => serviceTicketsApi.cancel(t.id).then(reload)}>
-                  Cancel
-                </Btn>
-              )}
-            </td>
-          </tr>
+          <Fragment key={t.id}>
+            <tr className="border-t border-border">
+              <td className="px-5 py-3 font-medium text-foreground">{t.ticketNumber}</td>
+              <td className="px-5 py-3 text-muted-foreground">
+                {t.branchName} · {t.queueName}
+              </td>
+              <td className="px-5 py-3 text-muted-foreground">{t.counterLabel || '—'}</td>
+              <td className="px-5 py-3 text-muted-foreground">{t.fullName || t.phone}</td>
+              <td className="px-5 py-3 text-muted-foreground">
+                {new Date(t.estimatedServiceTime).toLocaleString()}
+              </td>
+              <td className="px-5 py-3 text-muted-foreground">{t.alertLeadMinutes}m</td>
+              <td className="px-5 py-3">
+                <StatusBadge status={t.status} />
+              </td>
+              <td className="px-5 py-3 text-right">
+                {t.status === 'waiting' && (
+                  <Btn kind="ghost" onClick={() => serviceTicketsApi.cancel(t.id).then(reload)}>
+                    Cancel
+                  </Btn>
+                )}
+              </td>
+            </tr>
+            {t.callId && (
+              <tr className="border-t border-border bg-secondary/10">
+                <td colSpan={8} className="px-5 py-3">
+                  <NotificationCallTranscript callId={t.callId} />
+                </td>
+              </tr>
+            )}
+          </Fragment>
         ))}
         {tickets && tickets.length === 0 && (
           <tr>
@@ -598,32 +668,41 @@ export function DeliveriesPage() {
       <ErrorBanner error={error} />
       <Table headers={['Order', 'Customer', 'Courier', 'Arrival time', 'ETA', 'Status', '']}>
         {(deliveries ?? []).map((d) => (
-          <tr key={d.id} className="border-t border-border">
-            <td className="px-5 py-3 font-medium text-foreground">{d.orderRef}</td>
-            <td className="px-5 py-3 text-muted-foreground">{d.fullName || d.phone}</td>
-            <td className="px-5 py-3 text-muted-foreground">{d.courierName || '—'}</td>
-            <td className="px-5 py-3 text-muted-foreground">
-              {d.estimatedArrivalTime ? new Date(d.estimatedArrivalTime).toLocaleString() : '—'}
-            </td>
-            <td className="px-5 py-3 text-muted-foreground">
-              {d.etaMinutes ? `${d.etaMinutes}m` : '—'}
-            </td>
-            <td className="px-5 py-3">
-              <StatusBadge status={d.status} />
-            </td>
-            <td className="px-5 py-3 text-right">
-              {d.status === 'in_transit' && (
-                <Btn kind="ghost" onClick={() => deliveriesApi.markNear(d.id).then(reload)}>
-                  Rider is near
-                </Btn>
-              )}
-              {d.status === 'near' && (
-                <Btn kind="ghost" onClick={() => deliveriesApi.markDelivered(d.id).then(reload)}>
-                  Mark delivered
-                </Btn>
-              )}
-            </td>
-          </tr>
+          <Fragment key={d.id}>
+            <tr className="border-t border-border">
+              <td className="px-5 py-3 font-medium text-foreground">{d.orderRef}</td>
+              <td className="px-5 py-3 text-muted-foreground">{d.fullName || d.phone}</td>
+              <td className="px-5 py-3 text-muted-foreground">{d.courierName || '—'}</td>
+              <td className="px-5 py-3 text-muted-foreground">
+                {d.estimatedArrivalTime ? new Date(d.estimatedArrivalTime).toLocaleString() : '—'}
+              </td>
+              <td className="px-5 py-3 text-muted-foreground">
+                {d.etaMinutes ? `${d.etaMinutes}m` : '—'}
+              </td>
+              <td className="px-5 py-3">
+                <StatusBadge status={d.status} />
+              </td>
+              <td className="px-5 py-3 text-right">
+                {d.status === 'in_transit' && (
+                  <Btn kind="ghost" onClick={() => deliveriesApi.markNear(d.id).then(reload)}>
+                    Rider is near
+                  </Btn>
+                )}
+                {d.status === 'near' && (
+                  <Btn kind="ghost" onClick={() => deliveriesApi.markDelivered(d.id).then(reload)}>
+                    Mark delivered
+                  </Btn>
+                )}
+              </td>
+            </tr>
+            {d.callId && (
+              <tr className="border-t border-border bg-secondary/10">
+                <td colSpan={7} className="px-5 py-3">
+                  <NotificationCallTranscript callId={d.callId} />
+                </td>
+              </tr>
+            )}
+          </Fragment>
         ))}
         {deliveries && deliveries.length === 0 && (
           <tr>

@@ -375,6 +375,25 @@ export class OutreachDialService {
     return { dialed: true, callId, providerCallId: dialed.callId, conversationId: dialed.conversationId, attempt };
   }
 
+  /** Resolves our own internal callId (stored on a ticket/delivery row once
+   * notified) to the LiveHub conversationId that call was placed under, then
+   * fetches the real transcript — same data CallTranscriptSection already
+   * shows for outreach campaign calls, now reachable for one-way
+   * notification calls too, which are only ever looked up by our callId. */
+  async getConversationTranscriptByCallId(tenantId: string, callId: string) {
+    const [row] = await this.db
+      .select({ conversationId: voiceCalls.conversationId })
+      .from(voiceCalls)
+      .where(and(eq(voiceCalls.tenantId, tenantId), eq(voiceCalls.callId, callId)))
+      .limit(1);
+    if (!row?.conversationId) throw notFound('CALL_NOT_FOUND', 'No call found for that id');
+
+    const liveHub = await this.adapterFactory.getLiveHubAdapterForTenant(tenantId);
+    const conversation = await liveHub.getConversation(row.conversationId);
+    if (!conversation) throw badRequest('CONVERSATION_NOT_FOUND', 'No transcript found for that call');
+    return conversation;
+  }
+
   listOutboundAttempts(tenantId: string, filter: { campaign?: string; status?: string } = {}) {
     const conditions = [eq(voiceOutboundAttempts.tenantId, tenantId)];
     if (filter.campaign) conditions.push(eq(voiceOutboundAttempts.campaign, filter.campaign));

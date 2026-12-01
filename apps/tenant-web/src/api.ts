@@ -536,6 +536,8 @@ export const notificationsApi = {
       '/test-call',
       { method: 'POST', body: JSON.stringify({ phone, message }) },
     ),
+  callTranscript: (callId: string) =>
+    request<ConversationTranscript>('tenant/notifications', `/calls/${callId}/transcript`),
 };
 
 export type ServiceTicket = {
