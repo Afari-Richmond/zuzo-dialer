@@ -3,15 +3,43 @@ import { and, asc, eq } from 'drizzle-orm';
 import * as XLSX from 'xlsx';
 import { DRIZZLE } from '../../../db/database.module';
 import type { Database } from '../../../db/client';
-import { serviceTickets, tenants } from '../../../db/schema';
+import { serviceTickets } from '../../../db/schema';
 import { badRequest, notFound } from '../../../common/errors';
 import { OutreachDialService } from '../outreach/outreach-dial.service';
-import { CreateServiceTicketDto, UpdateServiceTicketDto } from './dto/service-tickets.dto';
+import {
+  CreateServiceTicketDto,
+  PreviewServiceTicketMessageDto,
+  UpdateServiceTicketDto,
+} from './dto/service-tickets.dto';
+
+/** Single source of truth for what a queue-ticket notification call says —
+ * used both by the real scheduler and the "test this message" preview tool,
+ * so what a tenant hears on a test call is exactly what a real customer
+ * would hear. No tenant/business name here — the dedicated notification
+ * bot's own welcome message already introduces who's calling. */
+export function buildTicketMessage(fields: {
+  fullName?: string | null;
+  ticketNumber?: string | null;
+  counterLabel?: string | null;
+  leadMinutes: number;
+  reason?: string | null;
+}): string {
+  const who = fields.fullName?.trim() || (fields.ticketNumber ? `ticket number ${fields.ticketNumber}` : 'there');
+  const where = fields.counterLabel?.trim() || 'the counter';
+  const minutes = Math.max(0, Math.round(fields.leadMinutes));
+  return (
+    `Hello ${who}, you are to meet with ${where} in about ${minutes} ` +
+    `minute${minutes === 1 ? '' : 's'}` +
+    (fields.reason?.trim() ? ` for ${fields.reason.trim()}` : '') +
+    '.'
+  );
+}
 
 const POLL_INTERVAL_MS = 20_000;
 const MAX_UPLOAD_ROWS = 500;
 const BRANCH_HEADERS = ['branch', 'branch name', 'branchname'];
 const QUEUE_HEADERS = ['queue', 'queue name', 'queuename'];
+const COUNTER_HEADERS = ['counter', 'counter label', 'teller', 'window'];
 const TICKET_HEADERS = ['ticket', 'ticket number', 'ticket #', 'ticketnumber'];
 const PHONE_HEADERS = ['phone', 'phone number', 'mobile', 'mobile number', 'number'];
 const NAME_HEADERS = ['name', 'full name', 'customer name', 'fullname'];
@@ -58,6 +86,7 @@ export class ServiceTicketsService implements OnModuleInit, OnModuleDestroy {
         branchName: dto.branchName,
         queueName: dto.queueName || 'General',
         ticketNumber: dto.ticketNumber,
+        counterLabel: dto.counterLabel,
         phone: dto.phone,
         fullName: dto.fullName,
         reason: dto.reason,
@@ -98,6 +127,7 @@ export class ServiceTicketsService implements OnModuleInit, OnModuleDestroy {
       );
     }
     const queueKey = findKey(rows[0], QUEUE_HEADERS);
+    const counterKey = findKey(rows[0], COUNTER_HEADERS);
     const nameKey = findKey(rows[0], NAME_HEADERS);
     const reasonKey = findKey(rows[0], REASON_HEADERS);
     const leadKey = findKey(rows[0], LEAD_HEADERS);
@@ -117,6 +147,7 @@ export class ServiceTicketsService implements OnModuleInit, OnModuleDestroy {
           ticketNumber,
           phone,
           queueName: queueKey ? String(row[queueKey] ?? '').trim() || undefined : undefined,
+          counterLabel: counterKey ? String(row[counterKey] ?? '').trim() || undefined : undefined,
           fullName: nameKey ? String(row[nameKey] ?? '').trim() || undefined : undefined,
           reason: reasonKey ? String(row[reasonKey] ?? '').trim() || undefined : undefined,
           estimatedServiceTime: estimatedServiceTime.toISOString(),
@@ -145,6 +176,7 @@ export class ServiceTicketsService implements OnModuleInit, OnModuleDestroy {
     const [row] = await this.db
       .update(serviceTickets)
       .set({
+        ...(dto.counterLabel !== undefined ? { counterLabel: dto.counterLabel } : {}),
         ...(dto.position !== undefined ? { position: dto.position } : {}),
         ...(dto.estimatedServiceTime !== undefined
           ? { estimatedServiceTime: new Date(dto.estimatedServiceTime) }
@@ -173,14 +205,23 @@ export class ServiceTicketsService implements OnModuleInit, OnModuleDestroy {
     return row;
   }
 
+  previewMessage(dto: PreviewServiceTicketMessageDto) {
+    return buildTicketMessage({
+      fullName: dto.fullName,
+      ticketNumber: dto.ticketNumber,
+      counterLabel: dto.counterLabel,
+      leadMinutes: dto.leadMinutes ?? 0,
+      reason: dto.reason,
+    });
+  }
+
   private async checkTickets() {
     if (this.polling) return;
     this.polling = true;
     try {
       const candidates = await this.db
-        .select({ ticket: serviceTickets, tenantName: tenants.name })
+        .select({ ticket: serviceTickets })
         .from(serviceTickets)
-        .innerJoin(tenants, eq(tenants.id, serviceTickets.tenantId))
         .where(eq(serviceTickets.status, 'waiting'));
 
       const now = Date.now();
@@ -188,17 +229,18 @@ export class ServiceTicketsService implements OnModuleInit, OnModuleDestroy {
         ({ ticket }) => new Date(ticket.estimatedServiceTime).getTime() - now <= ticket.alertLeadMinutes * 60_000,
       );
 
-      for (const { ticket, tenantName } of due) {
+      for (const { ticket } of due) {
         const leadMinutes = Math.max(
           1,
           Math.round((new Date(ticket.estimatedServiceTime).getTime() - now) / 60_000),
         );
-        const message =
-          `Hello, this is ${tenantName} with an update on your queue ticket ${ticket.ticketNumber} ` +
-          `at ${ticket.branchName}. Your turn is coming up in about ${leadMinutes} ` +
-          `minute${leadMinutes === 1 ? '' : 's'}` +
-          (ticket.reason ? `, for ${ticket.reason}` : '') +
-          '. Please head to the counter when your number is called.';
+        const message = buildTicketMessage({
+          fullName: ticket.fullName,
+          ticketNumber: ticket.ticketNumber,
+          counterLabel: ticket.counterLabel,
+          leadMinutes,
+          reason: ticket.reason,
+        });
 
         let callId: string | undefined;
         try {

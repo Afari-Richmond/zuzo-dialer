@@ -1,0 +1,1 @@
+ALTER TABLE "service_tickets" ADD COLUMN "counter_label" text;

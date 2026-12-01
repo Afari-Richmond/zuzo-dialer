@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   type CreateDeliveryInput,
   type CreateServiceTicketInput,
@@ -13,57 +13,184 @@ function toLocalInputValue(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function QuickCall() {
-  const [phone, setPhone] = useState('');
-  const [reason, setReason] = useState('');
+/** Fetches a fresh preview 300ms after the inputs settle, so typing doesn't
+ * fire a request per keystroke. Returns the exact string the real call
+ * would speak — the same template function runs on both the real
+ * scheduled/triggered call and this preview. */
+function useMessagePreview<T>(fields: T, fetchPreview: (fields: T) => Promise<string>) {
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetchPreview(fields)
+        .then((msg) => {
+          if (!cancelled) {
+            setMessage(msg);
+            setError(null);
+          }
+        })
+        .catch((err: Error) => {
+          if (!cancelled) setError(err.message);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(fields)]);
+  return { message, error };
+}
+
+function TestCallButton({ phone, setPhone, message }: { phone: string; setPhone: (v: string) => void; message: string }) {
   const [calling, setCalling] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   function call() {
     const p = phone.trim();
-    if (!p) return;
+    if (!p || !message) return;
     setCalling(true);
     setResult(null);
     notificationsApi
-      .sendTestCall(p, reason.trim() || 'This is an update regarding your request.')
+      .sendTestCall(p, message)
       .then((res) => {
-        if (res.dialed) {
-          setResult({ ok: true, text: `Calling ${p} now.` });
-          setPhone('');
-          setReason('');
-        } else {
-          setResult({ ok: false, text: `Not called — ${res.reason ?? res.error ?? 'rejected'}.` });
-        }
+        setResult(
+          res.dialed
+            ? { ok: true, text: `Calling ${p} now — it will say exactly the preview above.` }
+            : { ok: false, text: `Not called — ${res.reason ?? res.error ?? 'rejected'}.` },
+        );
       })
       .catch((err: Error) => setResult({ ok: false, text: err.message }))
       .finally(() => setCalling(false));
   }
 
   return (
-    <div className="card-surface mb-6 p-6">
-      <h3 className="mb-1 text-sm font-semibold text-foreground">Call now</h3>
-      <p className="mb-3 text-sm text-muted-foreground">
-        Skip the record — dial a number right away with a reason, like the instant-call option on
-        Campaigns.
-      </p>
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-40 flex-1">
-          <Field label="Phone">
-            <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0244123456" />
-          </Field>
-        </div>
-        <div className="min-w-56 flex-1">
-          <Field label="Reason">
-            <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Your order is ready" />
-          </Field>
-        </div>
-        <Btn type="button" onClick={call} disabled={!phone.trim() || calling}>
-          {calling ? 'Calling…' : 'Call now'}
-        </Btn>
+    <div className="flex flex-wrap items-end gap-3">
+      <div className="min-w-40 flex-1">
+        <Field label="Phone to test with">
+          <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0244123456" />
+        </Field>
       </div>
+      <Btn type="button" onClick={call} disabled={!phone.trim() || !message || calling}>
+        {calling ? 'Calling…' : 'Place test call'}
+      </Btn>
       {result && (
-        <p className={`mt-3 text-sm ${result.ok ? 'text-emerald-600' : 'text-destructive'}`}>{result.text}</p>
+        <p className={`w-full text-sm ${result.ok ? 'text-emerald-600' : 'text-destructive'}`}>{result.text}</p>
       )}
+    </div>
+  );
+}
+
+function MessagePreview({ message, error }: { message: string; error: string | null }) {
+  return (
+    <div className="mb-4 rounded-xl border border-dashed border-border bg-secondary/40 p-4">
+      <p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        Exactly what the call will say
+      </p>
+      {error ? (
+        <ErrorBanner error={error} />
+      ) : (
+        <p className="text-sm text-foreground">{message || '—'}</p>
+      )}
+    </div>
+  );
+}
+
+function TicketMessageTester() {
+  const [fullName, setFullName] = useState('');
+  const [ticketNumber, setTicketNumber] = useState('');
+  const [counterLabel, setCounterLabel] = useState('');
+  const [leadMinutes, setLeadMinutes] = useState('2');
+  const [reason, setReason] = useState('');
+  const [phone, setPhone] = useState('');
+
+  const { message, error } = useMessagePreview(
+    { fullName, ticketNumber, counterLabel, leadMinutes: Number(leadMinutes) || 0, reason },
+    (fields) => serviceTicketsApi.previewMessage(fields),
+  );
+
+  return (
+    <div className="card-surface mb-6 p-6">
+      <h3 className="mb-1 text-sm font-semibold text-foreground">Test the notification message</h3>
+      <p className="mb-3 text-sm text-muted-foreground">
+        Fill in exactly what the call should say, then place a real test call to hear it.
+      </p>
+      <div className="mb-4 flex flex-wrap gap-3">
+        <div className="min-w-40 flex-1">
+          <Field label="Name (optional)">
+            <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="e.g. Kwame" />
+          </Field>
+        </div>
+        <div className="min-w-32 flex-1">
+          <Field label="Ticket #">
+            <Input value={ticketNumber} onChange={(e) => setTicketNumber(e.target.value)} placeholder="T-104" />
+          </Field>
+        </div>
+        <div className="min-w-32 flex-1">
+          <Field label="Counter / teller">
+            <Input value={counterLabel} onChange={(e) => setCounterLabel(e.target.value)} placeholder="Teller 3" />
+          </Field>
+        </div>
+        <div className="w-32">
+          <Field label="Minutes">
+            <Input type="number" min={0} value={leadMinutes} onChange={(e) => setLeadMinutes(e.target.value)} />
+          </Field>
+        </div>
+        <div className="min-w-48 flex-1">
+          <Field label="Reason (optional)">
+            <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. your loan application" />
+          </Field>
+        </div>
+      </div>
+      <MessagePreview message={message} error={error} />
+      <TestCallButton phone={phone} setPhone={setPhone} message={message} />
+    </div>
+  );
+}
+
+function DeliveryMessageTester() {
+  const [fullName, setFullName] = useState('');
+  const [orderRef, setOrderRef] = useState('');
+  const [courierName, setCourierName] = useState('');
+  const [etaMinutes, setEtaMinutes] = useState('5');
+  const [phone, setPhone] = useState('');
+
+  const { message, error } = useMessagePreview(
+    { fullName, orderRef, courierName, etaMinutes: Number(etaMinutes) || 0 },
+    (fields) => deliveriesApi.previewMessage(fields),
+  );
+
+  return (
+    <div className="card-surface mb-6 p-6">
+      <h3 className="mb-1 text-sm font-semibold text-foreground">Test the notification message</h3>
+      <p className="mb-3 text-sm text-muted-foreground">
+        Fill in exactly what the call should say, then place a real test call to hear it.
+      </p>
+      <div className="mb-4 flex flex-wrap gap-3">
+        <div className="min-w-40 flex-1">
+          <Field label="Name (optional)">
+            <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="e.g. Ama" />
+          </Field>
+        </div>
+        <div className="min-w-32 flex-1">
+          <Field label="Order ref">
+            <Input value={orderRef} onChange={(e) => setOrderRef(e.target.value)} placeholder="ORD-204" />
+          </Field>
+        </div>
+        <div className="min-w-32 flex-1">
+          <Field label="Courier (optional)">
+            <Input value={courierName} onChange={(e) => setCourierName(e.target.value)} placeholder="Kofi" />
+          </Field>
+        </div>
+        <div className="w-32">
+          <Field label="ETA (min)">
+            <Input type="number" min={0} value={etaMinutes} onChange={(e) => setEtaMinutes(e.target.value)} />
+          </Field>
+        </div>
+      </div>
+      <MessagePreview message={message} error={error} />
+      <TestCallButton phone={phone} setPhone={setPhone} message={message} />
     </div>
   );
 }
@@ -141,6 +268,7 @@ export function ServiceTicketsPage() {
   const [branchName, setBranchName] = useState('');
   const [queueName, setQueueName] = useState('');
   const [ticketNumber, setTicketNumber] = useState('');
+  const [counterLabel, setCounterLabel] = useState('');
   const [phone, setPhone] = useState('');
   const [fullName, setFullName] = useState('');
   const [reason, setReason] = useState('');
@@ -159,6 +287,7 @@ export function ServiceTicketsPage() {
       branchName: branchName.trim(),
       queueName: queueName.trim() || undefined,
       ticketNumber: ticketNumber.trim(),
+      counterLabel: counterLabel.trim() || undefined,
       phone: phone.trim(),
       fullName: fullName.trim() || undefined,
       reason: reason.trim() || undefined,
@@ -171,6 +300,7 @@ export function ServiceTicketsPage() {
         setBranchName('');
         setQueueName('');
         setTicketNumber('');
+        setCounterLabel('');
         setPhone('');
         setFullName('');
         setReason('');
@@ -186,7 +316,7 @@ export function ServiceTicketsPage() {
         Issue a queue ticket with an estimated service time — the customer gets called
         automatically once their turn is a few minutes away.
       </p>
-      <QuickCall />
+      <TicketMessageTester />
       <div className="mb-4 flex gap-1 rounded-full bg-secondary p-1">
         <button
           type="button"
@@ -222,6 +352,11 @@ export function ServiceTicketsPage() {
           <div className="min-w-28 flex-1">
             <Field label="Ticket #">
               <Input value={ticketNumber} onChange={(e) => setTicketNumber(e.target.value)} required />
+            </Field>
+          </div>
+          <div className="min-w-32 flex-1">
+            <Field label="Counter / teller (optional)">
+              <Input value={counterLabel} onChange={(e) => setCounterLabel(e.target.value)} placeholder="Teller 3" />
             </Field>
           </div>
           <div className="min-w-40 flex-1">
@@ -270,19 +405,20 @@ export function ServiceTicketsPage() {
       ) : (
         <UploadPanel
           columns="branch, ticket number, phone, and estimated service time columns"
-          hint="Optional columns: queue, name, reason, alert lead minutes."
+          hint="Optional columns: queue, counter, name, reason, alert lead minutes."
           onUpload={(file) => serviceTicketsApi.upload(file)}
           onDone={reload}
         />
       )}
       <ErrorBanner error={error} />
-      <Table headers={['Ticket', 'Branch / queue', 'Customer', 'Service time', 'Lead', 'Status', '']}>
+      <Table headers={['Ticket', 'Branch / queue', 'Counter', 'Customer', 'Service time', 'Lead', 'Status', '']}>
         {(tickets ?? []).map((t) => (
           <tr key={t.id} className="border-t border-border">
             <td className="px-5 py-3 font-medium text-foreground">{t.ticketNumber}</td>
             <td className="px-5 py-3 text-muted-foreground">
               {t.branchName} · {t.queueName}
             </td>
+            <td className="px-5 py-3 text-muted-foreground">{t.counterLabel || '—'}</td>
             <td className="px-5 py-3 text-muted-foreground">{t.fullName || t.phone}</td>
             <td className="px-5 py-3 text-muted-foreground">
               {new Date(t.estimatedServiceTime).toLocaleString()}
@@ -302,7 +438,7 @@ export function ServiceTicketsPage() {
         ))}
         {tickets && tickets.length === 0 && (
           <tr>
-            <td colSpan={7} className="px-5 py-8 text-center text-sm text-muted-foreground">
+            <td colSpan={8} className="px-5 py-8 text-center text-sm text-muted-foreground">
               No queue tickets yet.
             </td>
           </tr>
@@ -355,7 +491,7 @@ export function DeliveriesPage() {
       <p className="mb-4 text-sm text-muted-foreground">
         Track a delivery, then trigger an instant "rider is near" call the moment it's close.
       </p>
-      <QuickCall />
+      <DeliveryMessageTester />
       <div className="mb-4 flex gap-1 rounded-full bg-secondary p-1">
         <button
           type="button"

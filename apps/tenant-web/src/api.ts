@@ -543,6 +543,7 @@ export type ServiceTicket = {
   branchName: string;
   queueName: string;
   ticketNumber: string;
+  counterLabel: string | null;
   phone: string;
   fullName: string | null;
   reason: string | null;
@@ -559,6 +560,7 @@ export type CreateServiceTicketInput = {
   branchName: string;
   queueName?: string;
   ticketNumber: string;
+  counterLabel?: string;
   phone: string;
   fullName?: string;
   reason?: string;
@@ -587,6 +589,17 @@ export const serviceTicketsApi = {
     }),
   delete: (id: string) =>
     request<{ deleted: boolean }>('tenant/service-tickets', `/${id}`, { method: 'DELETE' }),
+  previewMessage: (fields: {
+    fullName?: string;
+    ticketNumber?: string;
+    counterLabel?: string;
+    leadMinutes?: number;
+    reason?: string;
+  }) =>
+    request<{ message: string }>('tenant/service-tickets', '/preview-message', {
+      method: 'POST',
+      body: JSON.stringify(fields),
+    }).then((d) => d.message),
 };
 
 export type Delivery = {
@@ -630,6 +643,11 @@ export const deliveriesApi = {
     request<Delivery>('tenant/deliveries', `/${id}/delivered`, { method: 'POST' }),
   delete: (id: string) =>
     request<{ deleted: boolean }>('tenant/deliveries', `/${id}`, { method: 'DELETE' }),
+  previewMessage: (fields: { fullName?: string; orderRef?: string; courierName?: string; etaMinutes?: number }) =>
+    request<{ message: string }>('tenant/deliveries', '/preview-message', {
+      method: 'POST',
+      body: JSON.stringify(fields),
+    }).then((d) => d.message),
 };
 
 export const credentialsApi = {

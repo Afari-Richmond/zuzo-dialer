@@ -19,7 +19,7 @@ import { CurrentTenantActor } from '../../auth/current-actor.decorator';
 import type { TenantActor } from '../../auth/jwt-types';
 import { badRequest } from '../../../common/errors';
 import { DeliveriesService } from './deliveries.service';
-import { CreateDeliveryDto, MarkNearDto } from './dto/deliveries.dto';
+import { CreateDeliveryDto, MarkNearDto, PreviewDeliveryMessageDto } from './dto/deliveries.dto';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 type MulterFileLike = { buffer: Buffer; originalname: string };
@@ -40,6 +40,11 @@ export class DeliveriesController {
   @Post()
   create(@CurrentTenantActor() actor: TenantActor, @Body() dto: CreateDeliveryDto) {
     return this.deliveries.create(actor.tenantId, dto);
+  }
+
+  @Post('preview-message')
+  previewMessage(@Body() dto: PreviewDeliveryMessageDto) {
+    return { message: this.deliveries.previewMessage(dto) };
   }
 
   @Post('upload')

@@ -13,6 +13,9 @@ export const serviceTickets = pgTable('service_tickets', {
   branchName: text('branch_name').notNull(),
   queueName: text('queue_name').notNull().default('General'),
   ticketNumber: text('ticket_number').notNull(),
+  // Where to physically go — "Teller 3", "Counter 5", "Window 2". Spoken in
+  // the notification call; optional since not every queue has one.
+  counterLabel: text('counter_label'),
   phone: text('phone').notNull(),
   fullName: text('full_name'),
   reason: text('reason'),

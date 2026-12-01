@@ -3,10 +3,30 @@ import { and, desc, eq } from 'drizzle-orm';
 import * as XLSX from 'xlsx';
 import { DRIZZLE } from '../../../db/database.module';
 import type { Database } from '../../../db/client';
-import { deliveries, tenants } from '../../../db/schema';
+import { deliveries } from '../../../db/schema';
 import { badRequest, notFound } from '../../../common/errors';
 import { OutreachDialService } from '../outreach/outreach-dial.service';
-import { CreateDeliveryDto, MarkNearDto } from './dto/deliveries.dto';
+import { CreateDeliveryDto, MarkNearDto, PreviewDeliveryMessageDto } from './dto/deliveries.dto';
+
+/** Single source of truth for what a delivery proximity call says — used by
+ * both the real markNear action and the "test this message" preview tool.
+ * No tenant/business name — the dedicated notification bot's own welcome
+ * message already introduces who's calling. */
+export function buildDeliveryMessage(fields: {
+  fullName?: string | null;
+  orderRef?: string | null;
+  courierName?: string | null;
+  etaMinutes: number;
+}): string {
+  const who = fields.fullName?.trim() || 'there';
+  const order = fields.orderRef?.trim() ? ` ${fields.orderRef.trim()}` : '';
+  const courier = fields.courierName?.trim() ? `${fields.courierName.trim()} is` : 'the rider is';
+  const minutes = Math.max(0, Math.round(fields.etaMinutes));
+  return (
+    `Hello ${who}, your order${order} is almost at your location — ${courier} about ${minutes} ` +
+    `minute${minutes === 1 ? '' : 's'} away. Please be available to receive it.`
+  );
+}
 
 const MAX_UPLOAD_ROWS = 500;
 const ORDER_HEADERS = ['order', 'order ref', 'order reference', 'orderref'];
@@ -106,21 +126,27 @@ export class DeliveriesService {
       .orderBy(desc(deliveries.createdAt));
   }
 
+  previewMessage(dto: PreviewDeliveryMessageDto) {
+    return buildDeliveryMessage({
+      fullName: dto.fullName,
+      orderRef: dto.orderRef,
+      courierName: dto.courierName,
+      etaMinutes: dto.etaMinutes ?? 0,
+    });
+  }
+
   /** Fired by the rider's "I'm close" action (or a dispatch-system webhook via
    * the tenant's own API key against /tenant/notifications/call) — the
    * proximity alert, placed as an instant call right away. */
   async markNear(tenantId: string, id: string, dto: MarkNearDto) {
     const delivery = await this.getOrThrow(tenantId, id);
-    const [{ name: tenantName }] = await this.db
-      .select({ name: tenants.name })
-      .from(tenants)
-      .where(eq(tenants.id, tenantId))
-      .limit(1);
     const etaMinutes = dto.etaMinutes ?? delivery.etaMinutes ?? 5;
-    const message =
-      `Hello, this is ${tenantName} with a delivery update. Your order ${delivery.orderRef} is ` +
-      `almost at your location — the rider is about ${etaMinutes} minute${etaMinutes === 1 ? '' : 's'} ` +
-      'away. Please be available to receive it.';
+    const message = buildDeliveryMessage({
+      fullName: delivery.fullName,
+      orderRef: delivery.orderRef,
+      courierName: delivery.courierName,
+      etaMinutes,
+    });
 
     let callId: string | undefined;
     try {

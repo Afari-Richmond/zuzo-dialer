@@ -39,3 +39,28 @@ export class MarkNearDto {
   @Max(240)
   etaMinutes?: number;
 }
+
+/** Every field optional — drives the live preview on the "test the
+ * message" tool, where the tenant is still typing. */
+export class PreviewDeliveryMessageDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  fullName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  orderRef?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  courierName?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(999)
+  etaMinutes?: number;
+}

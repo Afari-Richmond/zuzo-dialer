@@ -26,6 +26,11 @@ export class CreateServiceTicketDto {
   @MaxLength(40)
   ticketNumber!: string;
 
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  counterLabel?: string;
+
   @IsString()
   @MinLength(9)
   @MaxLength(20)
@@ -57,6 +62,11 @@ export class CreateServiceTicketDto {
 
 export class UpdateServiceTicketDto {
   @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  counterLabel?: string;
+
+  @IsOptional()
   @IsInt()
   position?: number;
 
@@ -73,4 +83,34 @@ export class UpdateServiceTicketDto {
   @IsOptional()
   @IsIn(SERVICE_TICKET_STATUS_OPTIONS)
   status?: (typeof SERVICE_TICKET_STATUS_OPTIONS)[number];
+}
+
+/** Every field optional — this drives the live preview on the "test the
+ * message" tool, where the tenant is still typing. */
+export class PreviewServiceTicketMessageDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  fullName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  ticketNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  counterLabel?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(999)
+  leadMinutes?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  reason?: string;
 }

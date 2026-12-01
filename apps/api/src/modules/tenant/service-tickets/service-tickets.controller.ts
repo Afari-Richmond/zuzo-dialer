@@ -20,7 +20,11 @@ import { CurrentTenantActor } from '../../auth/current-actor.decorator';
 import type { TenantActor } from '../../auth/jwt-types';
 import { badRequest } from '../../../common/errors';
 import { ServiceTicketsService } from './service-tickets.service';
-import { CreateServiceTicketDto, UpdateServiceTicketDto } from './dto/service-tickets.dto';
+import {
+  CreateServiceTicketDto,
+  PreviewServiceTicketMessageDto,
+  UpdateServiceTicketDto,
+} from './dto/service-tickets.dto';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 type MulterFileLike = { buffer: Buffer; originalname: string };
@@ -41,6 +45,11 @@ export class ServiceTicketsController {
   @Post()
   create(@CurrentTenantActor() actor: TenantActor, @Body() dto: CreateServiceTicketDto) {
     return this.tickets.create(actor.tenantId, dto);
+  }
+
+  @Post('preview-message')
+  previewMessage(@Body() dto: PreviewServiceTicketMessageDto) {
+    return { message: this.tickets.previewMessage(dto) };
   }
 
   @Post('upload')
