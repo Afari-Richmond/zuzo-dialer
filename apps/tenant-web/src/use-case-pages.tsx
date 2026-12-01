@@ -1,13 +1,16 @@
-import { ChevronDown } from 'lucide-react';
-import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Eye, X } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   type ConversationTranscript,
   type CreateDeliveryInput,
   type CreateServiceTicketInput,
+  type Delivery,
+  type ServiceTicket,
   deliveriesApi,
   notificationsApi,
   serviceTicketsApi,
 } from './api';
+import { Modal } from './pages';
 import { Btn, ErrorBanner, Field, Input, StatusBadge, Table, useLoad } from './ui';
 
 function toLocalInputValue(d: Date): string {
@@ -99,62 +102,95 @@ function MessagePreview({ message, error }: { message: string; error: string | n
   );
 }
 
-/** Lazily loads and shows the live transcript of a notification call already
- * placed — same data CallTranscriptSection shows for outreach campaign
- * calls, reached here by our own callId instead of LiveHub's
- * conversationId, so it can sit directly under a ticket/delivery row. */
-function NotificationCallTranscript({ callId }: { callId: string }) {
-  const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
+/** A round icon-only button — same "view details" affordance already used
+ * on the outreach Call attempts list (pages.tsx's ReportCallRow). */
+function ViewButton({ onClick, title = 'View call details' }: { onClick: () => void; title?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      className="inline-flex size-8 cursor-pointer items-center justify-center rounded-full border border-input bg-card text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+    >
+      <Eye className="size-3.5" />
+    </button>
+  );
+}
+
+/** Opens on the eye button and loads the live transcript of a notification
+ * call already placed — same data CallDetailPanel shows for outreach
+ * campaign calls, reached here by our own callId instead of LiveHub's
+ * conversationId. */
+function NotificationCallDetailModal({
+  callId,
+  title,
+  subtitle,
+  onClose,
+}: {
+  callId: string;
+  title: string;
+  subtitle?: string;
+  onClose: () => void;
+}) {
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [transcript, setTranscript] = useState<ConversationTranscript | null>(null);
 
-  function toggle() {
-    const next = !open;
-    setOpen(next);
-    if (next && !transcript && !loading) {
-      setLoading(true);
-      setError(null);
-      notificationsApi
-        .callTranscript(callId)
-        .then(setTranscript)
-        .catch((err: Error) => setError(err.message))
-        .finally(() => setLoading(false));
-    }
-  }
+  useEffect(() => {
+    let cancelled = false;
+    notificationsApi
+      .callTranscript(callId)
+      .then((t) => {
+        if (!cancelled) setTranscript(t);
+      })
+      .catch((err: Error) => {
+        if (!cancelled) setError(err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [callId]);
 
   return (
-    <>
-      <button
-        type="button"
-        onClick={toggle}
-        className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-primary hover:underline"
-      >
-        Transcript
-        <ChevronDown className={`size-3 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-      {open && (
-        <div className="mt-2 rounded-xl border border-border bg-secondary/30 p-4">
-          {loading && <p className="text-sm text-muted-foreground">Loading…</p>}
-          <ErrorBanner error={error} />
-          {transcript &&
-            (transcript.history.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No transcript entries for this call.</p>
-            ) : (
-              <div className="flex flex-col gap-3">
-                {transcript.history
-                  .filter((h) => h.message && h.fromName !== 'start' && h.type === 'message')
-                  .map((h, i) => (
-                    <div key={i} className="text-sm">
-                      <span className="font-medium text-foreground">{h.fromName || 'System'}</span>
-                      <p className="whitespace-pre-wrap text-muted-foreground">{h.message}</p>
-                    </div>
-                  ))}
-              </div>
-            ))}
+    <Modal onClose={onClose}>
+      <div className="flex items-start justify-between gap-3 border-b border-border p-6">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Call detail</p>
+          <h3 className="text-lg font-bold text-foreground">{title}</h3>
+          {subtitle && <p className="text-sm text-muted-foreground">{subtitle}</p>}
         </div>
-      )}
-    </>
+        <button
+          type="button"
+          onClick={onClose}
+          title="Close"
+          className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+        >
+          <X className="size-4" />
+        </button>
+      </div>
+      <div className="p-6">
+        {loading && <p className="text-sm text-muted-foreground">Loading…</p>}
+        <ErrorBanner error={error} />
+        {transcript &&
+          (transcript.history.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No transcript entries for this call.</p>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {transcript.history
+                .filter((h) => h.message && h.fromName !== 'start' && h.type === 'message')
+                .map((h, i) => (
+                  <div key={i} className="text-sm">
+                    <span className="font-medium text-foreground">{h.fromName || 'System'}</span>
+                    <p className="whitespace-pre-wrap text-muted-foreground">{h.message}</p>
+                  </div>
+                ))}
+            </div>
+          ))}
+      </div>
+    </Modal>
   );
 }
 
@@ -339,6 +375,7 @@ export function ServiceTicketsPage() {
   const [alertLeadMinutes, setAlertLeadMinutes] = useState('10');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [viewingTicket, setViewingTicket] = useState<ServiceTicket | null>(null);
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -474,37 +511,31 @@ export function ServiceTicketsPage() {
       <ErrorBanner error={error} />
       <Table headers={['Ticket', 'Branch / queue', 'Counter', 'Customer', 'Service time', 'Lead', 'Status', '']}>
         {(tickets ?? []).map((t) => (
-          <Fragment key={t.id}>
-            <tr className="border-t border-border">
-              <td className="px-5 py-3 font-medium text-foreground">{t.ticketNumber}</td>
-              <td className="px-5 py-3 text-muted-foreground">
-                {t.branchName} · {t.queueName}
-              </td>
-              <td className="px-5 py-3 text-muted-foreground">{t.counterLabel || '—'}</td>
-              <td className="px-5 py-3 text-muted-foreground">{t.fullName || t.phone}</td>
-              <td className="px-5 py-3 text-muted-foreground">
-                {new Date(t.estimatedServiceTime).toLocaleString()}
-              </td>
-              <td className="px-5 py-3 text-muted-foreground">{t.alertLeadMinutes}m</td>
-              <td className="px-5 py-3">
-                <StatusBadge status={t.status} />
-              </td>
-              <td className="px-5 py-3 text-right">
+          <tr key={t.id} className="border-t border-border">
+            <td className="px-5 py-3 font-medium text-foreground">{t.ticketNumber}</td>
+            <td className="px-5 py-3 text-muted-foreground">
+              {t.branchName} · {t.queueName}
+            </td>
+            <td className="px-5 py-3 text-muted-foreground">{t.counterLabel || '—'}</td>
+            <td className="px-5 py-3 text-muted-foreground">{t.fullName || t.phone}</td>
+            <td className="px-5 py-3 text-muted-foreground">
+              {new Date(t.estimatedServiceTime).toLocaleString()}
+            </td>
+            <td className="px-5 py-3 text-muted-foreground">{t.alertLeadMinutes}m</td>
+            <td className="px-5 py-3">
+              <StatusBadge status={t.status} />
+            </td>
+            <td className="px-5 py-3 text-right">
+              <div className="flex items-center justify-end gap-2">
                 {t.status === 'waiting' && (
                   <Btn kind="ghost" onClick={() => serviceTicketsApi.cancel(t.id).then(reload)}>
                     Cancel
                   </Btn>
                 )}
-              </td>
-            </tr>
-            {t.callId && (
-              <tr className="border-t border-border bg-secondary/10">
-                <td colSpan={8} className="px-5 py-3">
-                  <NotificationCallTranscript callId={t.callId} />
-                </td>
-              </tr>
-            )}
-          </Fragment>
+                {t.callId && <ViewButton onClick={() => setViewingTicket(t)} />}
+              </div>
+            </td>
+          </tr>
         ))}
         {tickets && tickets.length === 0 && (
           <tr>
@@ -514,6 +545,14 @@ export function ServiceTicketsPage() {
           </tr>
         )}
       </Table>
+      {viewingTicket?.callId && (
+        <NotificationCallDetailModal
+          callId={viewingTicket.callId}
+          title={viewingTicket.fullName || viewingTicket.phone}
+          subtitle={`Ticket ${viewingTicket.ticketNumber} · ${viewingTicket.counterLabel || 'the counter'}`}
+          onClose={() => setViewingTicket(null)}
+        />
+      )}
     </div>
   );
 }
@@ -531,6 +570,7 @@ export function DeliveriesPage() {
   const [alertLeadMinutes, setAlertLeadMinutes] = useState('10');
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [viewingDelivery, setViewingDelivery] = useState<Delivery | null>(null);
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -668,21 +708,21 @@ export function DeliveriesPage() {
       <ErrorBanner error={error} />
       <Table headers={['Order', 'Customer', 'Courier', 'Arrival time', 'ETA', 'Status', '']}>
         {(deliveries ?? []).map((d) => (
-          <Fragment key={d.id}>
-            <tr className="border-t border-border">
-              <td className="px-5 py-3 font-medium text-foreground">{d.orderRef}</td>
-              <td className="px-5 py-3 text-muted-foreground">{d.fullName || d.phone}</td>
-              <td className="px-5 py-3 text-muted-foreground">{d.courierName || '—'}</td>
-              <td className="px-5 py-3 text-muted-foreground">
-                {d.estimatedArrivalTime ? new Date(d.estimatedArrivalTime).toLocaleString() : '—'}
-              </td>
-              <td className="px-5 py-3 text-muted-foreground">
-                {d.etaMinutes ? `${d.etaMinutes}m` : '—'}
-              </td>
-              <td className="px-5 py-3">
-                <StatusBadge status={d.status} />
-              </td>
-              <td className="px-5 py-3 text-right">
+          <tr key={d.id} className="border-t border-border">
+            <td className="px-5 py-3 font-medium text-foreground">{d.orderRef}</td>
+            <td className="px-5 py-3 text-muted-foreground">{d.fullName || d.phone}</td>
+            <td className="px-5 py-3 text-muted-foreground">{d.courierName || '—'}</td>
+            <td className="px-5 py-3 text-muted-foreground">
+              {d.estimatedArrivalTime ? new Date(d.estimatedArrivalTime).toLocaleString() : '—'}
+            </td>
+            <td className="px-5 py-3 text-muted-foreground">
+              {d.etaMinutes ? `${d.etaMinutes}m` : '—'}
+            </td>
+            <td className="px-5 py-3">
+              <StatusBadge status={d.status} />
+            </td>
+            <td className="px-5 py-3 text-right">
+              <div className="flex items-center justify-end gap-2">
                 {d.status === 'in_transit' && (
                   <Btn kind="ghost" onClick={() => deliveriesApi.markNear(d.id).then(reload)}>
                     Rider is near
@@ -693,16 +733,10 @@ export function DeliveriesPage() {
                     Mark delivered
                   </Btn>
                 )}
-              </td>
-            </tr>
-            {d.callId && (
-              <tr className="border-t border-border bg-secondary/10">
-                <td colSpan={7} className="px-5 py-3">
-                  <NotificationCallTranscript callId={d.callId} />
-                </td>
-              </tr>
-            )}
-          </Fragment>
+                {d.callId && <ViewButton onClick={() => setViewingDelivery(d)} />}
+              </div>
+            </td>
+          </tr>
         ))}
         {deliveries && deliveries.length === 0 && (
           <tr>
@@ -712,6 +746,14 @@ export function DeliveriesPage() {
           </tr>
         )}
       </Table>
+      {viewingDelivery?.callId && (
+        <NotificationCallDetailModal
+          callId={viewingDelivery.callId}
+          title={viewingDelivery.fullName || viewingDelivery.phone}
+          subtitle={`Order ${viewingDelivery.orderRef}`}
+          onClose={() => setViewingDelivery(null)}
+        />
+      )}
     </div>
   );
 }
