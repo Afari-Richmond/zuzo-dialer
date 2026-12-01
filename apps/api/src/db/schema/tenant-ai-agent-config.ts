@@ -22,6 +22,12 @@ export const tenantAiAgentConfig = pgTable('tenant_ai_agent_config', {
   // and back without losing context. Off by default since not every
   // tenant's callers will ever speak French.
   multilingualEnabled: boolean('multilingual_enabled').notNull().default(false),
+  // Bot connection id (same id space as LiveHubCredentials.outreachBotId,
+  // NOT agentId above) for a separate, minimal agent dedicated to one-way
+  // notification calls — so its welcome message never carries the main
+  // conversational agent's "Am I speaking with the account holder?" opener.
+  // Falls back to defaultBotId() in sendNotificationCall when unset.
+  notificationBotId: text('notification_bot_id'),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .defaultNow()
     .notNull()

@@ -4,7 +4,13 @@ import { ConfigService } from '@nestjs/config';
 import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { DRIZZLE } from '../../../db/database.module';
 import type { Database } from '../../../db/client';
-import { voiceCalls, voiceCampaignReports, voiceDnc, voiceOutboundAttempts } from '../../../db/schema';
+import {
+  tenantAiAgentConfig,
+  voiceCalls,
+  voiceCampaignReports,
+  voiceDnc,
+  voiceOutboundAttempts,
+} from '../../../db/schema';
 import { badRequest, notFound } from '../../../common/errors';
 import { VoiceAdapterFactoryService } from '../../voice/voice-adapter-factory.service';
 import { voiceWebhookUrl } from '../../voice/webhook-url';
@@ -311,7 +317,12 @@ export class OutreachDialService {
       return { dialed: false, reason: 'dnc' };
     }
     const liveHub = await this.adapterFactory.getLiveHubAdapterForTenant(tenantId);
-    const botId = liveHub.defaultBotId();
+    const [config] = await this.db
+      .select({ notificationBotId: tenantAiAgentConfig.notificationBotId })
+      .from(tenantAiAgentConfig)
+      .where(eq(tenantAiAgentConfig.tenantId, tenantId))
+      .limit(1);
+    const botId = config?.notificationBotId || liveHub.defaultBotId();
     if (!botId) {
       return { dialed: false, reason: 'no_bot_configured' };
     }
