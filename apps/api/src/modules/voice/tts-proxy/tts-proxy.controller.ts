@@ -1,4 +1,4 @@
-import { Body, Controller, Headers, Post, Res, UnauthorizedException, UseFilters } from '@nestjs/common';
+import { Body, Controller, Headers, Logger, Post, Res, UnauthorizedException, UseFilters } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Response } from 'express';
 import { ApiExceptionFilter } from '../../../common/filters/http-exception.filter';
@@ -14,6 +14,8 @@ import { TtsProxyService, type LiveHubTtsRequest } from './tts-proxy.service';
 @Controller('voice/tts-proxy')
 @UseFilters(ApiExceptionFilter)
 export class TtsProxyController {
+  private readonly logger = new Logger(TtsProxyController.name);
+
   constructor(
     private readonly tts: TtsProxyService,
     private readonly config: ConfigService,
@@ -25,6 +27,9 @@ export class TtsProxyController {
     @Headers('authorization') authorization: string | undefined,
     @Res() res: Response,
   ) {
+    const receivedAt = Date.now();
+    this.logger.log(`request received conversationId=${body?.conversationId}`);
+
     const expected = this.config.get<string>('ABENA_PROXY_SHARED_SECRET');
     const provided = authorization?.replace(/^Bearer\s+/i, '');
     if (!expected || provided !== expected) {
@@ -33,5 +38,8 @@ export class TtsProxyController {
 
     const result = await this.tts.synthesize(body);
     res.status(200).set('Content-Type', result.contentType).send(result.audio);
+    this.logger.log(
+      `response sent conversationId=${body?.conversationId} bytes=${result.audio.length} wallClockMs=${Date.now() - receivedAt}`,
+    );
   }
 }

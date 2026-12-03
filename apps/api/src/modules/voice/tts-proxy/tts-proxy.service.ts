@@ -49,6 +49,7 @@ export class TtsProxyService {
   constructor(private readonly config: ConfigService) {}
 
   async synthesize(req: LiveHubTtsRequest): Promise<LiveHubTtsResult> {
+    const startedAt = Date.now();
     if (req.encoding !== 'LINEAR16') {
       throw badRequest('UNSUPPORTED_ENCODING', `Only LINEAR16 is supported, got ${req.encoding}`);
     }
@@ -61,6 +62,7 @@ export class TtsProxyService {
     const text = req.text.slice(0, ABENA_TEXT_LIMIT);
 
     const apiKey = this.config.get<string>('ABENA_API_KEY');
+    const fetchStartedAt = Date.now();
     const res = await fetch(`${ABENA_BASE_URL}/tts/synthesize/`, {
       method: 'POST',
       headers: {
@@ -70,8 +72,9 @@ export class TtsProxyService {
       body: JSON.stringify({ text, voice: req.voice }),
     });
     const bodyText = await res.text();
+    const fetchMs = Date.now() - fetchStartedAt;
     if (!res.ok) {
-      this.logger.warn(`Abena AI synthesize failed (${res.status}) for voice ${req.voice}: ${bodyText}`);
+      this.logger.warn(`Abena AI synthesize failed (${res.status}) for voice ${req.voice} after ${fetchMs}ms: ${bodyText}`);
       throw badRequest('TTS_PROVIDER_ERROR', `Abena AI returned ${res.status}`);
     }
     const parsed = JSON.parse(bodyText) as AbenaSynthesizeResponse;
@@ -82,6 +85,12 @@ export class TtsProxyService {
     const wavBuffer = Buffer.from(parsed.audio_base64, 'base64');
     const decoded = decodeWav(wavBuffer);
     const linear16 = toLinear16Mono(decoded, req.sampleRateHz);
+
+    const totalMs = Date.now() - startedAt;
+    this.logger.log(
+      `conversationId=${req.conversationId} voice=${req.voice} abenaFetchMs=${fetchMs} totalMs=${totalMs} ` +
+        `sourceHz=${decoded.sampleRateHz} targetHz=${req.sampleRateHz} textLen=${text.length}`,
+    );
 
     if (req.format === 'raw') {
       return { contentType: 'application/octet-stream', audio: linear16.data };
