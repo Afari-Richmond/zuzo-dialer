@@ -19,6 +19,7 @@ import { TenantApiKeysModule } from './modules/tenant/api-keys/tenant-api-keys.m
 import { NotificationsModule } from './modules/tenant/notifications/notifications.module';
 import { ServiceTicketsModule } from './modules/tenant/service-tickets/service-tickets.module';
 import { DeliveriesModule } from './modules/tenant/deliveries/deliveries.module';
+import { TtsProxyModule } from './modules/voice/tts-proxy/tts-proxy.module';
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { DeliveriesModule } from './modules/tenant/deliveries/deliveries.module'
     NotificationsModule,
     ServiceTicketsModule,
     DeliveriesModule,
+    TtsProxyModule,
   ],
 })
 export class AppModule {}
